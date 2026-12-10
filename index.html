@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Имитационная модель приёмного отделения</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:Arial,sans-serif;background:linear-gradient(135deg,#d9f0ff,#edf5ff,#dce9fa);padding:24px;margin:0;color:#263b50}
+.container{max-width:950px;margin:18px auto;background:#fff;padding:30px;border-radius:18px;box-shadow:0 8px 30px rgba(36,82,122,.15)}
+h1,h2,h3{color:#17649b}h1{text-align:center;margin:0 0 24px}
+label{display:block;font-weight:600;margin-top:12px}
+input{display:block;padding:11px;margin:7px 0 15px;width:100%;max-width:320px;border:1px solid #b8d5e9;border-radius:8px;font-size:16px}
+input:focus{outline:2px solid #9bc9ed}
+button{background:linear-gradient(135deg,#2476b8,#15558c);color:white;padding:12px 18px;border:0;border-radius:8px;cursor:pointer;margin:5px;font-size:15px}
+button:hover{background:#103f6b}
+button.secondary{background:#777}button.green{background:#16865c}
+.note{background:#eef7ff;border-left:4px solid #2476b8;padding:12px 14px;border-radius:6px;line-height:1.5}
+table{border-collapse:collapse;width:100%;margin:16px 0;background:#fff}
+th,td{border:1px solid #d5e3ef;padding:9px;text-align:center}
+th{background:#dceefb;color:#174f79}tr:nth-child(even){background:#f4f9fd}
+.table-wrap{overflow-x:auto}
+.bar-row{display:grid;grid-template-columns:105px 1fr 90px;gap:10px;align-items:center;margin:12px 0}
+.bar-bg{height:22px;background:#e5e7eb;border-radius:6px;overflow:hidden}
+.bar{height:100%;background:#2476b8;border-radius:6px}
+.small{font-size:13px;color:#52677a}
+#loadBar{background:#2476b8;width:0%;height:25px;border-radius:6px}
+@media(max-width:600px){body{padding:10px}.container{padding:18px 13px;margin:5px auto}h1{font-size:23px}h2{font-size:19px}button{display:block;width:100%;margin:9px 0;min-height:46px}input{max-width:none;min-height:44px}.bar-row{grid-template-columns:78px 1fr 68px;gap:6px;font-size:13px}th,td{padding:7px;font-size:12px}}
+</style>
+</head>
+<body>
+<div class="container">
+<h1>Имитационная модель приёмного отделения</h1>
+<h2>Параметры моделирования</h2>
+<label for="doctors">Количество медицинских работников:</label>
+<input type="number" id="doctors" value="3" min="1" max="50" step="1">
+<label for="patients">Количество поступающих пациентов:</label>
+<input type="number" id="patients" value="30" min="1" max="1000" step="1">
+<label for="duration">Продолжительность поступления пациентов (минуты):</label>
+<input type="number" id="duration" value="120" min="1" max="100000" step="1">
+<label for="seed">Начальное значение генератора случайных чисел (Seed):</label>
+<input type="number" id="seed" value="20261210" min="1" max="2147483646" step="1">
+<label for="replications">Количество повторных экспериментов для сравнения:</label>
+<input type="number" id="replications" value="30" min="1" max="500" step="1">
+<div class="note"><b>Правило обслуживания:</b> экстренные пациенты имеют высокий приоритет, срочные — средний, плановые — обычный. При одинаковом приоритете раньше обслуживается пациент, который раньше поступил. Обслуживание начатого пациента не прерывается.</div>
+<h2>Категории пациентов</h2>
+<p>Экстренные — высокий приоритет (10–20 мин. обслуживания).</p>
+<p>Срочные — средний приоритет (15–25 мин. обслуживания).</p>
+<p>Плановые — обычный приоритет (20–35 мин. обслуживания).</p>
+<button onclick="startSimulation()">Запустить моделирование</button>
+<button class="secondary" onclick="resetSimulation()">Сбросить результаты</button>
+<button class="green" onclick="compareExperiments()">Сравнить 1 / 2 / 3 / 5 работников</button>
+<div id="results"><h2>Результаты моделирования</h2><p>Пока моделирование не запускалось.</p></div>
+<h2>Загрузка персонала</h2>
+<div style="background:#e5e7eb;width:100%;height:25px;border-radius:6px;overflow:hidden"><div id="loadBar"></div></div>
+<p id="loadText">Загрузка: 0%</p>
+<div id="comparison"></div>
+<p class="small">Модель является учебной имитацией. Распределение категорий и времени обслуживания заданы как допущения модели и не являются медицинскими нормативами.</p>
+</div>
+<script>
+"use strict";
+
+// Воспроизводимый генератор Mulberry32: одинаковый Seed даёт одинаковую последовательность.
+function createRng(seed){
+  let state = seed >>> 0;
+  return function(){
+    state += 0x6D2B79F5;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function readParameters(){
+  const doctors=Number(document.getElementById("doctors").value);
+  const count=Number(document.getElementById("patients").value);
+  const duration=Number(document.getElementById("duration").value);
+  const seed=Number(document.getElementById("seed").value);
+  const reps=Number(document.getElementById("replications").value);
+  if(!Number.isInteger(doctors)||doctors<1||doctors>50||
+     !Number.isInteger(count)||count<1||count>1000||
+     !Number.isFinite(duration)||duration<1||
+     !Number.isInteger(seed)||seed<1||seed>2147483646||
+     !Number.isInteger(reps)||reps<1||reps>500){
+    alert("Проверьте значения: работники 1–50, пациенты 1–1000, Seed 1–2147483646, повторы 1–500.");
+    return null;
+  }
+  return {doctors,count,duration,seed,reps};
+}
+function generatePatients(count,duration,rng){
+  const patients=[];
+  for(let i=1;i<=count;i++){
+    const type=Math.floor(rng()*3);
+    let category,priority,serviceTime;
+    if(type===0){category="Экстренный";priority=1;serviceTime=10+rng()*10;}
+    else if(type===1){category="Срочный";priority=2;serviceTime=15+rng()*10;}
+    else{category="Плановый";priority=3;serviceTime=20+rng()*15;}
+    patients.push({number:i,category,priority,serviceTime,arrivalTime:rng()*duration});
+  }
+  patients.sort((a,b)=>a.arrivalTime-b.arrivalTime || a.number-b.number);
+  return patients;
+}
+function runModel(patients,doctorCount){
+  const free=Array(doctorCount).fill(0), queue=[];
+  let next=0,time=0,totalWait=0,maxQueue=0,totalService=0;
+  const served=[];
+  while(true){
+    while(next<patients.length && patients[next].arrivalTime<=time+1e-9){
+      queue.push({...patients[next]}); next++;
+    }
+    maxQueue=Math.max(maxQueue,queue.length);
+    for(let d=0;d<doctorCount;d++){
+      if(free[d]<=time+1e-9 && queue.length){
+        queue.sort((a,b)=>a.priority-b.priority || a.arrivalTime-b.arrivalTime || a.number-b.number);
+        const p=queue.shift();
+        p.wait=Math.max(0,time-p.arrivalTime);
+        p.startTime=time;p.finishTime=time+p.serviceTime;
+        free[d]=p.finishTime;totalWait+=p.wait;totalService+=p.serviceTime;served.push(p);
+      }
+    }
+    if(next>=patients.length && queue.length===0 && free.every(t=>t<=time+1e-9))break;
+    let nextTime=next<patients.length?patients[next].arrivalTime:Infinity;
+    for(const t of free)if(t>time+1e-9 && t<nextTime)nextTime=t;
+    if(!Number.isFinite(nextTime))break;
+    time=nextTime;
+  }
+  const finishTime=Math.max(0,...free);
+  const avgWait=served.length?totalWait/served.length:0;
+  const utilization=finishTime>0?(totalService/(doctorCount*finishTime))*100:0;
+  return {served,avgWait,maxQueue,totalService,finishTime,utilization};
+}
+function fmt(n,d=2){return Number(n).toFixed(d).replace(".",",");}
+function startSimulation(){
+  const p=readParameters();if(!p)return;
+  const rng=createRng(p.seed);
+  const patients=generatePatients(p.count,p.duration,rng);
+  const r=runModel(patients,p.doctors);
+  const cats={ "Экстренный":0,"Срочный":0,"Плановый":0 };
+  r.served.forEach(x=>cats[x.category]++);
+  let rows="";
+  r.served.forEach(x=>{rows+=`<tr><td>${x.number}</td><td>${x.category}</td><td>${fmt(x.arrivalTime,1)}</td><td>${fmt(x.serviceTime,1)}</td><td>${fmt(x.wait,1)}</td></tr>`;});
+  document.getElementById("results").innerHTML=
+    `<h2>Результаты моделирования</h2>
+    <p><b>Seed:</b> ${p.seed} (результат можно повторить с тем же значением).</p>
+    <p>Период поступления: ${p.duration} мин.; работников: ${p.doctors}; поступило: ${p.count}; обслужено: ${r.served.length}.</p>
+    <p>Экстренных: ${cats["Экстренный"]}; срочных: ${cats["Срочный"]}; плановых: ${cats["Плановый"]}.</p>
+    <p><b>Среднее ожидание:</b> ${fmt(r.avgWait)} мин.</p>
+    <p><b>Максимальная длина очереди:</b> ${r.maxQueue}.</p>
+    <p><b>Общая продолжительность обслуживания:</b> ${fmt(r.totalService,1)} мин.</p>
+    <p><b>Время завершения последнего обслуживания:</b> ${fmt(r.finishTime,1)} мин.</p>
+    <p><b>Средняя загрузка персонала:</b> ${fmt(r.utilization)}%.</p>
+    <div class="table-wrap"><table><tr><th>№</th><th>Категория</th><th>Поступление (мин.)</th><th>Обслуживание (мин.)</th><th>Ожидание (мин.)</th></tr>${rows}</table></div>`;
+  const load=Math.max(0,Math.min(100,r.utilization));
+  document.getElementById("loadBar").style.width=load+"%";
+  document.getElementById("loadText").innerText="Загрузка персонала: "+fmt(r.utilization)+"%";
+}
+function mean(a){return a.length?a.reduce((s,x)=>s+x,0)/a.length:0;}
+function sd(a){if(a.length<2)return 0;const m=mean(a);return Math.sqrt(a.reduce((s,x)=>s+(x-m)**2,0)/(a.length-1));}
+function compareExperiments(){
+  const p=readParameters();if(!p)return;
+  const options=[1,2,3,5], data=options.map(d=>({doctors:d,wait:[],util:[],queue:[],served:[]}));
+  for(let k=0;k<p.reps;k++){
+    const scenarioSeed=(p.seed+k*104729) % 2147483646 || 1;
+    const patients=generatePatients(p.count,p.duration,createRng(scenarioSeed));
+    data.forEach(item=>{
+      const r=runModel(patients,item.doctors);
+      item.wait.push(r.avgWait);item.util.push(r.utilization);item.queue.push(r.maxQueue);item.served.push(r.served.length);
+    });
+  }
+  let table="";
+  data.forEach(x=>{
+    x.meanWait=mean(x.wait);x.meanUtil=mean(x.util);x.meanQueue=mean(x.queue);x.meanServed=mean(x.served);
+    table+=`<tr><td>${x.doctors}</td><td>${fmt(x.meanServed,1)}</td><td>${fmt(x.meanWait)}</td><td>${fmt(x.meanUtil)}%</td><td>${fmt(x.meanQueue,1)}</td><td>${fmt(sd(x.wait))}</td></tr>`;
+  });
+  const maxWait=Math.max(...data.map(x=>x.meanWait),0.01);
+  const bars=data.map(x=>`<div class="bar-row"><span>${x.doctors} работ.</span><div class="bar-bg"><div class="bar" style="width:${x.meanWait/maxWait*100}%"></div></div><b>${fmt(x.meanWait)} мин.</b></div>`).join("");
+  document.getElementById("comparison").innerHTML=
+    `<h2>Сравнение экспериментов</h2>
+    <p>Число повторов: ${p.reps}; пациентов в каждом повторе: ${p.count}; исходный Seed: ${p.seed}.</p>
+    <p class="note">В каждом повторе создаётся один набор пациентов, который используется для всех четырёх вариантов численности персонала. Это обеспечивает сопоставимость сценариев. Для следующего повтора используется другое, заранее вычисляемое значение Seed.</p>
+    <div class="table-wrap"><table><tr><th>Работники</th><th>Среднее число обслуженных</th><th>Среднее ожидание, мин.</th><th>Средняя загрузка</th><th>Средняя макс. очередь</th><th>СКО ожидания</th></tr>${table}</table></div>
+    <h3>График среднего времени ожидания</h3>${bars}
+    <p class="small">СКО — выборочное стандартное отклонение среднего времени ожидания между повторами. Все значения в таблице являются средними по указанному числу повторов.</p>`;
+}
+function resetSimulation(){
+  document.getElementById("results").innerHTML="<h2>Результаты моделирования</h2><p>Моделирование сброшено.</p>";
+  document.getElementById("comparison").innerHTML="";
+  document.getElementById("loadBar").style.width="0%";
+  document.getElementById("loadText").innerText="Загрузка: 0%";
+}
+</script>
+</body>
+</html>
